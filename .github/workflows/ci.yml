@@ -6,10 +6,12 @@ on:
     branches:
       - master
       - patch
+      - tpap
   pull_request:
     branches:
       - master
       - patch
+      - tpap
       - 'feat/**'
       - 'fix/**'
       - 'janitor/**'

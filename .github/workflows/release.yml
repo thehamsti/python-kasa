@@ -1,0 +1,46 @@
+---
+name: Release Wheel
+
+on:
+  release:
+    types: [published]
+
+env:
+  PYTHON_VERSION: 3.13
+
+jobs:
+  build-and-attach:
+    name: Build and attach release packages
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+    - name: Checkout Source Files
+      id: checkout
+      uses: actions/checkout@v7.0.1
+
+    - name: Setup uv
+      id: setup-uv
+      uses: astral-sh/setup-uv@v10.3.2
+      with:
+        version-file: uv.lock
+        python-version: ${{ env.PYTHON_VERSION }}
+
+    - name: Build and Check Packages
+      id: build-packages
+      uses: $/.github/actions/build-packages
+
+    - name: Check the version matches the tag
+      id: check-version
+      shell: bash
+      env:
+        TAG: ${{ github.event.release.tag_name }}
+      run: test -f "dist/python_kasa-${TAG}-py3-none-any.whl"
+
+    - name: Attach packages to the release
+      id: attach
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: ${{ github.event.release.tag_name }}
+      run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY" --clobber

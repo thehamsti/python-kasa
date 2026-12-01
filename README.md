@@ -1,5 +1,16 @@
 # python-kasa
 
+> [!IMPORTANT]
+> **This is thehamsti's fork of [python-kasa/python-kasa](https://github.com/python-kasa/python-kasa), branch `tpap`.**
+> It carries the unmerged TPAP transport from [python-kasa#1592](https://github.com/python-kasa/python-kasa/pull/1592)
+> by [@ZeliardM](https://github.com/ZeliardM), on top of python-kasa 0.12.0, so devices that moved to TPAP
+> (for example HS200 wall switches on firmware 1.4.0, see [python-kasa#1847](https://github.com/python-kasa/python-kasa/issues/1847))
+> can be controlled locally again. The TPAP code is upstream's, unchanged; this fork only versions it as
+> `0.12.0.postN` and attaches wheels to [its releases](https://github.com/thehamsti/python-kasa/releases)
+> for the [ha-tplink-tpap](https://github.com/thehamsti/ha-tplink-tpap) Home Assistant integration.
+> It is not published to PyPI. Switch back to upstream python-kasa once a release includes TPAP.
+> License: GPL-3.0, as upstream. All credit for the library goes to the python-kasa authors.
+
 [![PyPI version](https://badge.fury.io/py/python-kasa.svg)](https://badge.fury.io/py/python-kasa)
 [![Build Status](https://github.com/python-kasa/python-kasa/actions/workflows/ci.yml/badge.svg)](https://github.com/python-kasa/python-kasa/actions/workflows/ci.yml)
 [![codecov](https://codecov.io/gh/python-kasa/python-kasa/branch/master/graph/badge.svg?token=5K7rtN5OmS)](https://codecov.io/gh/python-kasa/python-kasa)
