@@ -39,7 +39,7 @@ import logging
 import secrets
 import ssl
 import struct
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime
 from string import hexdigits
 from typing import TYPE_CHECKING, Any
@@ -74,6 +74,38 @@ _LOGGER = logging.getLogger(__name__)
 
 # Default values for inspecting optional login fields before connecting.
 _UNKNOWN_TPAP = TpapParameters()
+
+#: password_shadow passwd_ids that hash the password; the others send it as is
+_HASHED_SHADOW_IDS = frozenset({1, 2, 3, 5})
+
+
+@dataclass(frozen=True)
+class _PasswordShadow:
+    """The password as the device encodes it, and the extra_crypt it used."""
+
+    extra_crypt: dict[str, Any]
+    value: str
+
+    @classmethod
+    def from_hash(cls, credentials_hash: str | None) -> _PasswordShadow | None:
+        if not credentials_hash:
+            return None
+        try:
+            decoded = json_loads(base64.b64decode(credentials_hash.encode()))
+        except (ValueError, UnicodeDecodeError):
+            return None
+        shadow = decoded.get("pwd_shadow") if isinstance(decoded, dict) else None
+        if not isinstance(shadow, dict):
+            return None
+        extra_crypt, value = shadow.get("extra_crypt"), shadow.get("value")
+        if not isinstance(extra_crypt, dict) or not isinstance(value, str):
+            return None
+        return cls(extra_crypt, value)
+
+    @property
+    def credentials_hash(self) -> str:
+        shadow = {"extra_crypt": self.extra_crypt, "value": self.value}
+        return base64.b64encode(json_dumps({"pwd_shadow": shadow}).encode()).decode()
 
 
 class TpapTransport(BaseTransport):
@@ -111,9 +143,11 @@ class TpapTransport(BaseTransport):
     def __init__(self, *, config: DeviceConfig) -> None:
         """Create the transport."""
         super().__init__(config=config)
+        self._password_shadow: _PasswordShadow | None = None
         if self._credentials is None and self._credentials_hash:
             # BaseTransport kept the hash only if it has this transport's shape
             self._credentials = Credentials._from_plaintext_hash(self._credentials_hash)
+            self._password_shadow = _PasswordShadow.from_hash(self._credentials_hash)
         self._http_client: HttpClient = HttpClient(self._config)
         self._ssl_context: ssl.SSLContext | bool | None = None
         self._tpap = config.connection_type.tpap
@@ -152,7 +186,13 @@ class TpapTransport(BaseTransport):
 
     @property
     def credentials_hash(self) -> str | None:
-        """The hashed credentials used by the transport."""
+        """The hashed credentials used by the transport.
+
+        Once a login shows the device keeps the password hashed, only that hash
+        is handed out, so the account's email and password need not be stored.
+        """
+        if self._password_shadow:
+            return self._password_shadow.credentials_hash
         if self._credentials and self._credentials.username:
             credentials_hash = {
                 "un": self._credentials.username,
@@ -164,7 +204,10 @@ class TpapTransport(BaseTransport):
     @classmethod
     def is_transport_credentials_hash(cls, credentials_hash: str) -> bool:
         """Whether the hash has the shape this transport produces."""
-        return Credentials._from_plaintext_hash(credentials_hash) is not None
+        return (
+            Credentials._from_plaintext_hash(credentials_hash) is not None
+            or _PasswordShadow.from_hash(credentials_hash) is not None
+        )
 
     @property
     def _uses_camera_auth(self) -> bool:
@@ -539,7 +582,9 @@ class TpapTransport(BaseTransport):
             "TPAP: no credential candidate to log in with"
         )
 
-    async def try_login(self, passcode_type: str, candidate_secret: str) -> None:
+    async def try_login(
+        self, passcode_type: str, candidate_secret: str | _PasswordShadow
+    ) -> None:
         """Log in with one credential: pake_register, then pake_share.
 
         A rejected pake_share counts toward the device's lockout.
@@ -562,11 +607,20 @@ class TpapTransport(BaseTransport):
             datetime.now(),
             self._host,
         )
-        credentials_string = self._resolve_credentials(
-            register_result,
-            candidate_secret,
-            passcode_type=passcode_type,
-        )
+        extra_crypt = register_result.get("extra_crypt")
+        if isinstance(candidate_secret, _PasswordShadow):
+            if extra_crypt != candidate_secret.extra_crypt:
+                raise AuthenticationError(
+                    f"TPAP: {self._host} no longer encodes the password as when it "
+                    "was stored; sign in again"
+                )
+            credentials_string = candidate_secret.value
+        else:
+            credentials_string = self._resolve_credentials(
+                register_result,
+                candidate_secret,
+                passcode_type=passcode_type,
+            )
         share_params = self._build_share_params_from_register(
             register_result, credentials_string
         )
@@ -576,6 +630,15 @@ class TpapTransport(BaseTransport):
 
         share_result = await self._login(share_params, step_name="pake_share")
         self._establish_session_from_share_result(share_result)
+        if (
+            passcode_type == "userpw"
+            and not self._uses_camera_auth
+            and isinstance(extra_crypt, dict)
+            and str(extra_crypt.get("type", "")).lower() == "password_shadow"
+            and isinstance(params := extra_crypt.get("params"), dict)
+            and self._parse_optional_int(params.get("passwd_id")) in _HASHED_SHADOW_IDS
+        ):
+            self._password_shadow = _PasswordShadow(extra_crypt, credentials_string)
 
     def _check_owner(self) -> None:
         """Refuse to try the account on a device another account owns.
@@ -667,7 +730,7 @@ class TpapTransport(BaseTransport):
                 return passcode_type
         return default_passcode_type
 
-    def _get_candidate_secrets(self, passcode_type: str) -> list[str]:
+    def _get_candidate_secrets(self, passcode_type: str) -> list[str | _PasswordShadow]:
         if passcode_type in self.DEFAULT_PASSCODE_TYPES:
             mac = self._require_mac(
                 self._require_tpap().mac, "for the default passcode"
@@ -676,6 +739,8 @@ class TpapTransport(BaseTransport):
         creds = self._credentials
         password = (creds.password if creds else "") or ""
         if not password:
+            if self._password_shadow and passcode_type == "userpw":
+                return [self._password_shadow]
             # Each candidate is a login the device counts toward its lockout
             return []
         if not self._uses_camera_auth:

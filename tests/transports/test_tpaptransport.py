@@ -2480,7 +2480,7 @@ async def test_credentials_hash() -> None:
 
 
 async def test_login_from_credentials_hash(mocker: MockerFixture) -> None:
-    """The stored hash logs in, and stays out of the caller's config."""
+    """The stored account logs in, is swapped for the shadow, stays out of config."""
     _patch(mocker, MockTpapDevice())
     credentials_hash = _transport().credentials_hash
     transport = _transport(credentials=None, credentials_hash=credentials_hash)
@@ -2488,7 +2488,7 @@ async def test_login_from_credentials_hash(mocker: MockerFixture) -> None:
     await transport.perform_handshake()
 
     assert transport._encryption_session is not None
-    assert transport.credentials_hash == credentials_hash
+    assert set(_decoded(transport.credentials_hash)) == {"pwd_shadow"}
     assert transport._config.credentials is None
     assert "credentials" not in transport._config.to_dict()
 
@@ -2769,3 +2769,127 @@ async def test_tls_1_handshake_suites(
     else:
         with pytest.raises(ssl.SSLError):
             _tls_handshake(client_ctx, server_ctx)
+
+
+# --------------------------
+# Stored password shadow
+# --------------------------
+
+
+def _decoded(credentials_hash: str | None) -> dict[str, Any]:
+    assert credentials_hash is not None
+    return json.loads(base64.b64decode(credentials_hash))
+
+
+@pytest.mark.parametrize(
+    "family", [DeviceFamily.SmartKasaSwitch, DeviceFamily.SmartTapoPlug]
+)
+async def test_login_keeps_only_the_password_shadow(
+    mocker: MockerFixture, family: DeviceFamily
+) -> None:
+    """After a login the hash holds the encoded password, not the account."""
+    _patch(mocker, MockTpapDevice(family))
+    transport = _transport(family)
+    assert set(_decoded(transport.credentials_hash)) == {"un", "pwd"}
+
+    await transport.perform_handshake()
+
+    stored = _decoded(transport.credentials_hash)
+    assert stored == {
+        "pwd_shadow": {
+            "extra_crypt": PASSWORD_SHADOW,
+            "value": crypto._sha1_hex(MOCK_PWD),
+        }
+    }
+    assert MOCK_USER not in json.dumps(stored)
+    assert MOCK_PWD not in json.dumps(stored)
+
+
+async def test_login_from_the_password_shadow(mocker: MockerFixture) -> None:
+    """The stored shadow alone logs in, again after the session drops."""
+    device = _patch(mocker, MockTpapDevice())
+    first = _transport()
+    await first.perform_handshake()
+    shadow_hash = first.credentials_hash
+
+    transport = _transport(credentials=None, credentials_hash=shadow_hash)
+    await transport.perform_handshake()
+    assert transport._encryption_session is not None
+    transport._invalidate_session()
+    await transport.perform_handshake()
+
+    assert transport._encryption_session is not None
+    assert transport.credentials_hash == shadow_hash
+    assert transport._config.credentials is None
+    assert device.calls["pake_share"] == 3
+    assert device.failed_attempts == 0
+
+
+async def test_shadow_for_another_encoding_stops_before_share(
+    mocker: MockerFixture,
+) -> None:
+    """A shadow the device no longer encodes the same way costs no login."""
+    first = _transport()
+    _patch(mocker, MockTpapDevice())
+    await first.perform_handshake()
+    device = _patch(
+        mocker,
+        MockTpapDevice(
+            extra_crypt={"type": "password_shadow", "params": {"passwd_id": 1}}
+        ),
+    )
+    transport = _transport(credentials=None, credentials_hash=first.credentials_hash)
+
+    with pytest.raises(AuthenticationError, match="sign in again"):
+        await transport.perform_handshake()
+
+    assert device.calls["pake_register"] == 1
+    assert device.calls["pake_share"] == 0
+
+
+@pytest.mark.parametrize(
+    "extra_crypt",
+    [
+        pytest.param(None, id="user-slash-password"),
+        pytest.param(
+            {"type": "password_shadow", "params": {"passwd_id": 0}}, id="plain"
+        ),
+    ],
+)
+async def test_plain_encodings_keep_the_account_hash(
+    mocker: MockerFixture, extra_crypt: dict[str, Any] | None
+) -> None:
+    """Where the device takes the password as it is, nothing is gained."""
+    passcode = f"{MOCK_USER}/{MOCK_PWD}" if extra_crypt is None else MOCK_PWD
+    _patch(
+        mocker,
+        MockTpapDevice(extra_crypt=extra_crypt, passcodes={"userpw": passcode}),
+    )
+    transport = _transport()
+
+    await transport.perform_handshake()
+
+    assert set(_decoded(transport.credentials_hash)) == {"un", "pwd"}
+
+
+async def test_camera_keeps_the_account_hash(mocker: MockerFixture) -> None:
+    """Cameras try several password hashes, so they keep the account."""
+    _patch(mocker, MockTpapDevice(DeviceFamily.SmartIpCamera))
+    transport = _transport(DeviceFamily.SmartIpCamera, tpap=_discovered(1))
+
+    await transport.perform_handshake()
+
+    assert set(_decoded(transport.credentials_hash)) == {"un", "pwd"}
+
+
+async def test_password_shadow_is_this_transports_hash() -> None:
+    shadow = base64.b64encode(
+        json_dumps(
+            {"pwd_shadow": {"extra_crypt": PASSWORD_SHADOW, "value": "ab" * 20}}
+        ).encode()
+    ).decode()
+
+    assert TpapTransport.is_transport_credentials_hash(shadow)
+    assert not TpapTransport.is_transport_credentials_hash(
+        base64.b64encode(json_dumps({"pwd_shadow": "x"}).encode()).decode()
+    )

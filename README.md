@@ -5,9 +5,11 @@
 > It carries the unmerged TPAP transport from [python-kasa#1592](https://github.com/python-kasa/python-kasa/pull/1592)
 > by [@ZeliardM](https://github.com/ZeliardM), on top of python-kasa 0.12.0, so devices that moved to TPAP
 > (for example HS200 wall switches on firmware 1.4.0, see [python-kasa#1847](https://github.com/python-kasa/python-kasa/issues/1847))
-> can be controlled locally again. The TPAP code is upstream's, unchanged; this fork only versions it as
+> can be controlled locally again. The TPAP code is upstream's; this fork versions it as
 > `0.12.0.postN` and attaches wheels to [its releases](https://github.com/thehamsti/python-kasa/releases)
 > for the [ha-tplink-tpap](https://github.com/thehamsti/ha-tplink-tpap) Home Assistant integration.
+> One change of its own (0.12.0.post2): after a TPAP login to a device that keeps the password hashed
+> (`password_shadow`), `credentials_hash` holds only that hash, not the account's email and password.
 > It is not published to PyPI. Switch back to upstream python-kasa once a release includes TPAP.
 > License: GPL-3.0, as upstream. All credit for the library goes to the python-kasa authors.
 
