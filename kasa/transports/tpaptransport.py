@@ -615,6 +615,9 @@ class TpapTransport(BaseTransport):
                     "was stored; sign in again"
                 )
             credentials_string = candidate_secret.value
+            _LOGGER.debug(
+                "Logging in to %s with the stored password shadow", self._host
+            )
         else:
             credentials_string = self._resolve_credentials(
                 register_result,

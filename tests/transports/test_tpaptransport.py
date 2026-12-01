@@ -2805,15 +2805,20 @@ async def test_login_keeps_only_the_password_shadow(
     assert MOCK_PWD not in json.dumps(stored)
 
 
-async def test_login_from_the_password_shadow(mocker: MockerFixture) -> None:
+async def test_login_from_the_password_shadow(
+    mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+) -> None:
     """The stored shadow alone logs in, again after the session drops."""
     device = _patch(mocker, MockTpapDevice())
     first = _transport()
     await first.perform_handshake()
     shadow_hash = first.credentials_hash
+    assert "stored password shadow" not in caplog.text
 
     transport = _transport(credentials=None, credentials_hash=shadow_hash)
-    await transport.perform_handshake()
+    with caplog.at_level(logging.DEBUG):
+        await transport.perform_handshake()
+    assert f"Logging in to {HOST} with the stored password shadow" in caplog.text
     assert transport._encryption_session is not None
     transport._invalidate_session()
     await transport.perform_handshake()
