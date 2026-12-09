@@ -54,6 +54,42 @@ jobs:
         id: build-packages
         uses: $/.github/actions/build-packages
 
+  tpap-wheel:
+    name: kasa_tpap wheel next to python-kasa
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Source Files
+        id: checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup uv
+        id: setup-uv
+        uses: astral-sh/setup-uv@v10.3.2
+        with:
+          python-version: "3.14"
+
+      - name: Build the kasa_tpap wheel
+        id: build-tpap-wheel
+        shell: bash
+        run: uv run --no-project python devtools/build_tpap_wheel.py --out tpap-dist
+
+      # Home Assistant installs python-kasa for other integrations with --upgrade;
+      # the wheel must keep working whatever python-kasa ends up next to it.
+      - name: Install next to the newest python-kasa and pytapo
+        id: install-side-by-side
+        shell: bash
+        run: |
+          uv venv side-by-side
+          uv pip install --python side-by-side tpap-dist/python_kasa_tpap-*.whl'[speedups]'
+          uv pip install --python side-by-side --upgrade 'python-kasa[speedups]' pytapo
+
+      - name: Check kasa_tpap imports without python-kasa
+        id: check-tpap-wheel
+        shell: bash
+        run: side-by-side/bin/python -I devtools/check_tpap_wheel.py
+
   tests:
     name: Python ${{ matrix.python-version}} on ${{ matrix.os }}${{ fromJSON('[" (extras)", ""]')[matrix.extras == ''] }}
     needs: lint

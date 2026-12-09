@@ -8,6 +8,11 @@ runs:
       shell: bash
       run: uv build --build-constraints .github/build-constraints.txt
 
+    - name: Build the kasa_tpap wheel
+      id: build-tpap-wheel
+      shell: bash
+      run: uv run --no-project python devtools/build_tpap_wheel.py --out dist
+
     - name: Check Packages
       id: check-packages
       shell: bash

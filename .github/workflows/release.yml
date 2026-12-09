@@ -35,7 +35,9 @@ jobs:
       shell: bash
       env:
         TAG: ${{ github.event.release.tag_name }}
-      run: test -f "dist/python_kasa-${TAG}-py3-none-any.whl"
+      run: |
+        test -f "dist/python_kasa-${TAG}-py3-none-any.whl"
+        test -f "dist/python_kasa_tpap-${TAG}-py3-none-any.whl"
 
     - name: Attach packages to the release
       id: attach
