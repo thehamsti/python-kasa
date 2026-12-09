@@ -82,7 +82,8 @@ jobs:
         shell: bash
         run: |
           uv venv side-by-side
-          uv pip install --python side-by-side tpap-dist/python_kasa_tpap-*.whl'[speedups]'
+          wheel=$(ls tpap-dist/python_kasa_tpap-*-py3-none-any.whl)
+          uv pip install --python side-by-side "${wheel}[speedups]"
           uv pip install --python side-by-side --upgrade 'python-kasa[speedups]' pytapo
 
       - name: Check kasa_tpap imports without python-kasa
